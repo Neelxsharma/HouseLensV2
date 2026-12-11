@@ -21,6 +21,13 @@ ROOT = Path(__file__).parent
 DATA_PATH = ROOT / "data" / "train.csv"
 KAGGLE_TEST_PATH = ROOT / "data" / "test.csv"
 MODEL_PATH = ROOT / "artifacts" / "house_price_model.joblib"
+# Every compared model is kept, not just the winner, so the website can show the
+# random forest and the linear regression side by side.
+COMPARISON_MODEL_FILES = {
+    "Random forest": "random_forest_model.joblib",
+    "Linear regression": "linear_regression_model.joblib",
+    "Median price baseline": "median_baseline_model.joblib",
+}
 RESULTS_PATH = ROOT / "reports" / "model_results.csv"
 INFO_PATH = ROOT / "artifacts" / "model_info.json"
 TREND_PATH = ROOT / "reports" / "price_trend.csv"
@@ -92,9 +99,12 @@ def main():
     results_df.to_csv(RESULTS_PATH, index=False)
     best_name = results_df.iloc[0]["Model"]
 
-    # Save a fresh copy of the best model, trained on all available rows.
+    # Refit every model on all labeled rows and keep them all. The selected model
+    # is also written to MODEL_PATH, which the website loads by default.
+    for name, model in models.items():
+        model.fit(x, y)
+        joblib.dump(model, MODEL_PATH.parent / COMPARISON_MODEL_FILES[name])
     final_model = models[best_name]
-    final_model.fit(x, y)
     joblib.dump(final_model, MODEL_PATH)
 
     # Kaggle's separate test.csv has no SalePrice labels, so it cannot be used
@@ -122,6 +132,15 @@ def main():
         "selected_model_test_mae_usd": float(results_df.loc[results_df["Model"] == best_name, "MAE_USD"].iloc[0]),
         "currency": "USD",
         "kaggle_test_rows": int(len(competition_test)),
+        "model_scores": {
+            row["Model"]: {
+                "MAE_USD": float(row["MAE_USD"]),
+                "RMSE_USD": float(row["RMSE_USD"]),
+                "R2": float(row["R2"]),
+            }
+            for _, row in results_df.iterrows()
+        },
+        "comparison_models": COMPARISON_MODEL_FILES,
         "note": "The comparison metrics use a held-out split from train.csv. The Kaggle test.csv has no SalePrice labels, so it is used only to create predictions. The final saved model is refit on all labeled rows for the demo website.",
     }
     INFO_PATH.write_text(json.dumps(info, indent=2), encoding="utf-8")
@@ -129,6 +148,8 @@ def main():
     print(f"\nSelected model: {best_name}")
     print(f"Saved model: {MODEL_PATH}")
     print(f"Saved Kaggle test predictions: {SUBMISSION_PATH}")
+    for name, filename in COMPARISON_MODEL_FILES.items():
+        print(f"Saved for website comparison: {name} -> artifacts/{filename}")
 
 
 if __name__ == "__main__":

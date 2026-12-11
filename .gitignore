@@ -11,3 +11,14 @@ data/klavida_open_cache.json
 .DS_Store
 Thumbs.db
 tmp/
+
+# Secrets (never commit real keys)
+.streamlit/secrets.toml
+*.env
+.env.*
+!.env.example
+
+# Python / test caches
+.pytest_cache/
+*.egg-info/
+*.log

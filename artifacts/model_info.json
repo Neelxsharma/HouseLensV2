@@ -19,5 +19,27 @@
   "selected_model_test_mae_usd": 18529.55,
   "currency": "USD",
   "kaggle_test_rows": 1459,
+  "model_scores": {
+    "Random forest": {
+      "MAE_USD": 18529.55,
+      "RMSE_USD": 29695.05,
+      "R2": 0.885
+    },
+    "Linear regression": {
+      "MAE_USD": 21842.99,
+      "RMSE_USD": 36228.29,
+      "R2": 0.8289
+    },
+    "Median price baseline": {
+      "MAE_USD": 59568.25,
+      "RMSE_USD": 88667.17,
+      "R2": -0.025
+    }
+  },
+  "comparison_models": {
+    "Random forest": "random_forest_model.joblib",
+    "Linear regression": "linear_regression_model.joblib",
+    "Median price baseline": "median_baseline_model.joblib"
+  },
   "note": "The comparison metrics use a held-out split from train.csv. The Kaggle test.csv has no SalePrice labels, so it is used only to create predictions. The final saved model is refit on all labeled rows for the demo website."
 }

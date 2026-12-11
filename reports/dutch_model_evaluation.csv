@@ -1,0 +1,4 @@
+model,MAE_eur,MAPE_pct,worst_pct
+A. Municipality average only (HouseLens before),147430,20.21,83.17
+B. + floor-area size adjustment (HouseLens now),31494,4.14,13.44
+C. B + random forest on lot area and build year,46996,5.95,17.94

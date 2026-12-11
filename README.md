@@ -10,9 +10,10 @@ HouseLens is a local Streamlit project for exploring Dutch homes, public propert
 - Looks up registered Dutch addresses and shows available BAG building facts, cadastral parcel information, and optional 3D building facts.
 - Uses CBS municipality-level average sale prices as a location baseline and updates that baseline with the latest available CBS/Kadaster municipal price index.
 - Shows a recent quarterly price-index chart beside the market update.
-- Applies a Random Forest feature multiplier to the indexed CBS baseline and explains which available property facts move the model result.
+- Applies the Random Forest feature multiplier only when the home's postcode area appears in the Utrecht and Amersfoort training sample. For other areas, it uses the indexed CBS municipality baseline instead of extrapolating an unsupported adjustment.
+- Shows an indicative maximum bid guide set at 5% above the current HouseLens estimate. It does not account for repairs, financing, affordability, or bidding competition.
 - Browses current sale listings from Klavida's permitted open feed and local listing records. Photos appear only when a source supplies a usable photo URL.
-- Provides an Ames, Iowa estimate, historical price chart, and model-comparison view as a separate machine-learning demonstration.
+- Provides an Ames, Iowa estimate, historical price chart, and model-comparison view as a separate machine-learning demonstration. The Ames estimate shows the random forest and the linear regression side by side, each with its own holdout error, so the two can be compared on the same house.
 - Offers optional web search through Tavily when an API key is configured.
 
 The interface includes a rent option, but HouseLens currently has no connected rental feed or rent-estimation model.
@@ -68,24 +69,29 @@ The real `secrets.toml` is excluded from Git. Do not commit API keys. HouseLens'
 2. **Building details:** HouseLens requests the selected dwelling from BAG, follows its linked building record, and looks up a connected cadastral parcel in BRK. If available, 3DBAG adds modelled building facts such as floors, volume, and footprint.
 3. **Local market baseline:** The address's municipality code is matched to CBS's latest annual average sale price for existing homes.
 4. **Market update:** The CBS/Kadaster municipal PBK price index updates the annual average to the latest available quarter. The app displays both the percentage change and a trend chart from the same quarterly index series.
-5. **Property features:** A Random Forest trained on `utrechthousingsmall.csv` estimates a multiplier from facts such as living area, plot area, build year, garden, bathrooms, energy code, and monument status. Missing address details are filled with training-data medians.
-6. **Final model estimate:** The property-feature multiplier is multiplied by the indexed municipality baseline.
-7. **Known sale reference:** `data/sale_calibrations.csv` contains a user-provided lower bound for Merelhoven 343. HouseLens shows this only for that matching address and labels it as sale-informed information, not an independent AI prediction.
+5. **Property features:** A Random Forest trained on `utrechthousingsmall.csv` estimates a multiplier from facts such as living area, plot area, build year, garden, bathrooms, energy code, and monument status. Missing address details are filled with training-data medians. The multiplier is used only when the home's four-digit postcode area is present in the training data.
+6. **Final model estimate:** For a supported postcode area, the feature multiplier and user-selected condition adjustment are applied to the indexed municipality baseline. For an unsupported or unknown postcode area, the model avoids geographic extrapolation and uses the indexed municipality baseline with the condition adjustment only.
+7. **Maximum bid guide:** This adds a 5% bidding buffer to the HouseLens estimate. It is an illustrative limit and is not adjusted for renovation costs, financing, personal affordability, or actual bidding competition.
+8. **Known sale reference:** `data/sale_calibrations.csv` contains a user-provided lower bound for Merelhoven 343. HouseLens shows it only as separate validation context for that address. It does not use that single, date-unknown figure to set the estimate or alter other homes.
 
 In simplified form:
 
 ```text
+Indexed CBS municipality baseline
+  = CBS municipality average × CBS/Kadaster market-index adjustment
+
 Dutch model estimate
-  = CBS municipality average
-  × CBS/Kadaster market-index adjustment
-  × Random Forest property-feature multiplier
+  = indexed baseline × (in-sample feature multiplier, otherwise 1.0) × condition adjustment
+
+Maximum bid guide
+  = Dutch model estimate × 1.05
 ```
 
 ### Dutch model training data
 
 `utrechthousingsmall.csv` has 100 records from four Utrecht and Amersfoort postcode areas. Its target is `retailvalue`. During training, target prices are normalized against the median for each sample postcode area so that the model focuses on property-feature differences rather than using the postcode itself as a location price. The model does not use tax values, IDs, coordinates, or the undefined `select` field.
 
-This sample is too small and geographically narrow to produce a dependable address-level Dutch valuation. CBS provides a current municipality baseline, but it is an average across many kinds of homes—not a set of comparable sales on the same street. HouseLens clearly separates the local market benchmark, model estimate, and known sale reference for that reason.
+This sample is too small and geographically narrow to produce a dependable address-level Dutch valuation. For an address outside its four postcode areas, HouseLens now leaves the feature multiplier at 1.0 instead of applying a potentially misleading out-of-area effect. CBS provides a current municipality baseline, but it is an average across many kinds of homes—not a set of comparable sales on the same street. The maximum bid guide adds 5% to the estimate as an illustrative bidding buffer and should not be read as personal financial advice.
 
 ## The separate Ames, Iowa model
 
@@ -96,7 +102,7 @@ The training script:
 1. Holds out 20% of labeled records for evaluation using a fixed random seed.
 2. Fills missing numeric values with the training median and missing neighborhood values with the most common neighborhood.
 3. One-hot encodes neighborhood and compares a median-price baseline, linear regression, and Random Forest regression.
-4. Scores the models with MAE, RMSE, and R². The best model by holdout MAE is retrained on all labeled rows and saved with joblib.
+4. Scores the models with MAE, RMSE, and R². Every model is then retrained on all labeled rows and saved with joblib, so the website can compare them; the best by holdout MAE is also written to `artifacts/house_price_model.joblib` as the selected model.
 5. Generates predictions for `data/test.csv`, which has 1,459 records but no known sale prices. Those predictions cannot be scored without the missing labels.
 
 The saved Ames model's reported holdout MAE is about **$18,530**. That figure describes a held-out sample of historical Ames sales only; it is not a Dutch-model error estimate.
@@ -130,7 +136,8 @@ data/listings.csv               Locally stored listing records
 data/sale_calibrations.csv      User-provided property-specific sale lower bound
 data/train.csv                  Labeled Ames training data
 data/test.csv                   Unlabeled Kaggle test data
-artifacts/                      Saved Ames model and model metadata
+artifacts/                      Saved Ames models (selected, random forest,
+                                linear regression, median baseline) and metadata
 reports/                        Model scores, historical chart data, and predictions
 .streamlit/config.toml          Streamlit color theme
 .streamlit/secrets.example.toml Example configuration without real secrets

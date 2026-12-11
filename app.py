@@ -31,6 +31,16 @@ LISTINGS_FILE = ROOT / "data" / "listings.csv"
 SALE_CALIBRATIONS_FILE = ROOT / "data" / "sale_calibrations.csv"
 KLAVIDA_FEED_URL = "https://klavida.nl/open/aanbod.json"
 KLAVIDA_CACHE_FILE = ROOT / "data" / "klavida_open_cache.json"
+ESTIMATE_DISCLAIMER = (
+    "**This is an indicative estimate, not a valuation.** It is based on municipality averages and a small "
+    "sample of homes in Utrecht and Amersfoort. It is not suitable for mortgage or sale decisions. "
+    "For those, ask a certified valuer (taxateur)."
+)
+MORTGAGE_DISCLAIMER = (
+    "**Indicative only, not financial advice.** This is a simple 30-year repayment illustration based on the "
+    "HouseLens estimate. It excludes taxes, insurance, fees, NHG and lender conditions, and does not check what "
+    "you can borrow. Ask a mortgage adviser (hypotheekadviseur) before making decisions."
+)
 TAVILY_SEARCH_URL = "https://api.tavily.com/search"
 PDOK_LOCATIONS_URL = "https://api.pdok.nl/bzk/locatieserver/search/v3_1/free"
 BAG_API_URL = "https://api.pdok.nl/kadaster/bag/ogc/v2"
@@ -38,6 +48,12 @@ BRK_API_URL = "https://api.pdok.nl/kadaster/brk-kadastrale-kaart/ogc/v1"
 THREEDBAG_API_URL = "https://api.3dbag.nl/collections/pand/items"
 CBS_MUNICIPAL_PRICE_API = "https://opendata.cbs.nl/ODataApi/odata/83625NED"
 CBS_MUNICIPAL_PRICE_PAGE = "https://www.cbs.nl/nl-nl/cijfers/detail/83625NED"
+CBS_DWELLING_AREA_API = "https://opendata.cbs.nl/ODataApi/odata/82550NED"
+CBS_DWELLING_AREA_PAGE = "https://www.cbs.nl/nl-nl/cijfers/detail/82550NED"
+# Size elasticity of sale price, fitted on utrechthousingsmall.csv (log price ~ log floor area),
+# averaged over the four sample postcode areas. See DUTCH_MODEL_EVALUATION.md.
+DUTCH_SIZE_ELASTICITY = 0.894
+SIZE_FACTOR_MIN, SIZE_FACTOR_MAX = 0.45, 2.00
 CBS_MUNICIPAL_INDEX_PAGE = "https://www.cbs.nl/nl-nl/maatwerk/2026/33/prijsindex-bestaande-koopwoningen--pbk---naar-gemeente"
 KLAVIDA_REFRESH_INTERVAL = timedelta(hours=1)
 LISTING_COLUMNS = [
@@ -58,10 +74,278 @@ UTRECHT_NUMERIC_FEATURES = UTRECHT_MODEL_FEATURES
 
 st.set_page_config(page_title="HouseLens", page_icon="🏠", layout="wide")
 
+st.markdown(
+    """
+    <style>
+      @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=IBM+Plex+Sans:wght@400;500;600&display=swap');
+      :root {
+        --hl-paper: #f3efe6;
+        --hl-card: #ffffff;
+        --hl-ink: #16150f;
+        --hl-muted: #6f6a60;
+        --hl-line: rgba(22, 21, 15, .11);
+        --hl-line-strong: rgba(22, 21, 15, .2);
+        --hl-accent: #ff4f00;
+        --hl-accent-soft: rgba(255, 79, 0, .08);
+        --hl-serif: 'Fraunces', Georgia, 'Times New Roman', serif;
+        --hl-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+        --hl-radius: 12px;
+        --hl-radius-sm: 8px;
+        --hl-shadow: 0 1px 2px rgba(22, 21, 15, .04), 0 6px 20px rgba(22, 21, 15, .05);
+      }
+      html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
+        background: var(--hl-paper);
+        color: var(--hl-ink);
+        font-family: var(--hl-sans);
+      }
+      [data-testid="stHeader"] { background: transparent; border-bottom: 0; }
+      .block-container { max-width: 1180px; padding-top: 3.6rem; padding-bottom: 5rem; }
+      p, li, [data-testid="stMarkdownContainer"] { font-family: var(--hl-sans); color: var(--hl-ink); line-height: 1.62; }
+      h1, h2, h3, h4 {
+        font-family: var(--hl-serif) !important;
+        color: var(--hl-ink) !important;
+        font-weight: 600 !important;
+        letter-spacing: -.02em;
+        line-height: 1.22;
+        border: 0 !important;
+      }
+      h1 { font-size: 2.25rem !important; padding-bottom: .1rem !important; }
+      h2 { font-size: 1.55rem !important; padding-bottom: .1rem !important; margin-top: .4rem; }
+      h3 { font-size: 1.2rem !important; }
+      a { color: var(--hl-accent); text-decoration: none; border-bottom: 1px solid rgba(255, 79, 0, .3); }
+      a:hover { background: transparent; border-bottom-color: var(--hl-accent); }
+      hr { border: 0; border-top: 1px solid var(--hl-line); margin: 2rem 0; }
+      [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p {
+        color: var(--hl-muted);
+        font-family: var(--hl-sans);
+        font-size: .82rem;
+        letter-spacing: 0;
+        line-height: 1.55;
+      }
+      [data-testid="stSidebar"] { background: var(--hl-card); border-right: 1px solid var(--hl-line); }
+      [data-testid="stSidebar"] h2 { font-size: 1.1rem !important; }
+      [data-testid="stVerticalBlockBorderWrapper"], [data-testid="stForm"] {
+        background: var(--hl-card);
+        border: 1px solid var(--hl-line);
+        border-radius: var(--hl-radius);
+        box-shadow: var(--hl-shadow);
+      }
+      [data-testid="stForm"] { padding: 1.4rem; }
+      [data-testid="stMetric"] {
+        background: var(--hl-card);
+        border: 1px solid var(--hl-line);
+        border-radius: var(--hl-radius-sm);
+        padding: .95rem 1.05rem;
+      }
+      [data-testid="stMetricLabel"] p {
+        font-family: var(--hl-sans) !important;
+        text-transform: none;
+        font-size: .78rem !important;
+        font-weight: 500;
+        letter-spacing: 0;
+        color: var(--hl-muted);
+      }
+      [data-testid="stMetricValue"] { font-family: var(--hl-serif); font-weight: 600; letter-spacing: -.02em; color: var(--hl-ink); }
+      [data-testid="stExpander"] {
+        background: var(--hl-card);
+        border: 1px solid var(--hl-line);
+        border-radius: var(--hl-radius-sm);
+        box-shadow: none;
+      }
+      [data-testid="stExpander"] summary {
+        font-family: var(--hl-sans);
+        font-weight: 500;
+        text-transform: none;
+        font-size: .9rem;
+        letter-spacing: 0;
+      }
+      [data-testid="stExpander"] summary:hover { background: transparent; color: var(--hl-accent); }
+      [data-testid="stTabs"] [data-baseweb="tab-list"] {
+        gap: 1.7rem;
+        background: transparent;
+        border: 0;
+        border-bottom: 1px solid var(--hl-line);
+        border-radius: 0;
+        padding: 0;
+      }
+      [data-testid="stTabs"] [data-baseweb="tab"] {
+        font-family: var(--hl-sans);
+        text-transform: none;
+        font-size: .93rem;
+        font-weight: 500;
+        letter-spacing: 0;
+        color: var(--hl-muted);
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        height: 2.9rem;
+        padding: 0;
+      }
+      [data-testid="stTabs"] [data-baseweb="tab"]:hover { background: transparent; color: var(--hl-ink); }
+      [data-testid="stTabs"] button[aria-selected="true"] { color: var(--hl-ink); background: transparent; }
+      [data-testid="stTabs"] [data-baseweb="tab-highlight"] { background: var(--hl-accent); height: 2px; }
+      [data-testid="stTabs"] [data-baseweb="tab-border"] { display: none; }
+      [data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"],
+      [data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] > div {
+        background: var(--hl-card);
+        border: 1px solid var(--hl-line-strong) !important;
+        border-radius: var(--hl-radius-sm) !important;
+        transition: border-color .15s ease, box-shadow .15s ease;
+      }
+      [data-baseweb="base-input"] { border: 0 !important; background: transparent; }
+      [data-testid="stTextInput"] input, [data-testid="stNumberInput"] input, [data-testid="stTextArea"] textarea {
+        color: var(--hl-ink);
+        background: transparent;
+        font-family: var(--hl-sans);
+        border: 0;
+      }
+      [data-testid="stTextInputRootElement"]:focus-within, [data-testid="stNumberInputContainer"]:focus-within,
+      [data-baseweb="input"]:focus-within, [data-baseweb="textarea"]:focus-within, [data-baseweb="select"] > div:focus-within {
+        border-color: var(--hl-accent) !important;
+        box-shadow: 0 0 0 3px var(--hl-accent-soft);
+      }
+      [data-testid="stWidgetLabel"] p {
+        font-family: var(--hl-sans);
+        text-transform: none;
+        font-size: .85rem;
+        letter-spacing: 0;
+        font-weight: 500;
+        color: var(--hl-muted);
+      }
+      [role="radiogroup"][aria-label], [data-testid="stSegmentedControl"] {
+        background: rgba(22, 21, 15, .05);
+        border: 1px solid var(--hl-line);
+        border-radius: var(--hl-radius-sm);
+        padding: 3px;
+        gap: 2px;
+      }
+      button[data-variant="segmented_control"] {
+        color: var(--hl-muted);
+        background: transparent;
+        border: 0;
+        border-radius: 6px !important;
+        font-family: var(--hl-sans);
+        text-transform: none;
+        font-weight: 500;
+        box-shadow: none;
+      }
+      button[data-variant="segmented_control"] * { color: inherit; font-family: var(--hl-sans); border-radius: 6px !important; }
+      button[data-variant="segmented_control"][aria-checked="true"],
+      button[data-variant="segmented_control"][data-selected="true"],
+      button[data-variant="segmented_control"][aria-checked="true"] * {
+        color: var(--hl-ink) !important;
+        background: var(--hl-card) !important;
+        box-shadow: 0 1px 2px rgba(22, 21, 15, .09);
+      }
+      button[data-testid="stBaseButton-primary"],
+      button[data-testid="stBaseButton-secondary"],
+      a[data-testid="stBaseLinkButton-secondary"],
+      button[data-testid="stBaseButton-secondaryFormSubmit"],
+      button[data-testid="stBaseButton-primaryFormSubmit"] {
+        font-family: var(--hl-sans);
+        font-weight: 500;
+        text-transform: none;
+        letter-spacing: 0;
+        border-radius: var(--hl-radius-sm);
+        box-shadow: none;
+        text-decoration: none;
+        transition: background .15s ease, border-color .15s ease;
+      }
+      button[data-testid="stBaseButton-primary"],
+      button[data-testid="stBaseButton-primaryFormSubmit"] {
+        background: var(--hl-accent);
+        border: 1px solid var(--hl-accent);
+        color: #fff;
+      }
+      button[data-testid="stBaseButton-primary"] p,
+      button[data-testid="stBaseButton-primaryFormSubmit"] p { color: #fff; }
+      button[data-testid="stBaseButton-primary"]:hover,
+      button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
+        background: #e34600;
+        border-color: #e34600;
+        color: #fff;
+      }
+      button[data-testid="stBaseButton-secondary"],
+      a[data-testid="stBaseLinkButton-secondary"],
+      button[data-testid="stBaseButton-secondaryFormSubmit"] {
+        background: var(--hl-card);
+        border: 1px solid var(--hl-line-strong);
+        color: var(--hl-ink);
+      }
+      button[data-testid="stBaseButton-secondary"]:hover,
+      a[data-testid="stBaseLinkButton-secondary"]:hover,
+      button[data-testid="stBaseButton-secondaryFormSubmit"]:hover {
+        border-color: var(--hl-ink);
+        background: var(--hl-card);
+        color: var(--hl-ink);
+      }
+      button[data-testid^="stBaseButton"] p { font-family: var(--hl-sans); }
+      [data-testid="stAlert"] {
+        background: var(--hl-card);
+        border: 1px solid var(--hl-line);
+        border-left: 3px solid var(--hl-accent);
+        border-radius: var(--hl-radius-sm);
+        color: var(--hl-ink);
+      }
+      [data-testid="stDataFrame"], [data-testid="stTable"] {
+        border: 1px solid var(--hl-line);
+        border-radius: var(--hl-radius-sm);
+        overflow: hidden;
+      }
+      [data-testid="stImage"] img { border: 1px solid var(--hl-line); border-radius: var(--hl-radius-sm); }
+      [data-testid="stSlider"] [role="slider"] { background: var(--hl-accent); border: 0; box-shadow: 0 1px 3px rgba(22, 21, 15, .2); }
+      span[data-testid="stBadge"], [data-testid="stBadge"] { border-radius: 999px !important; font-family: var(--hl-sans); text-transform: none; font-weight: 500; }
+      [data-testid="stDialog"] > div, div[role="dialog"] { border: 1px solid var(--hl-line); border-radius: var(--hl-radius); box-shadow: 0 12px 48px rgba(22, 21, 15, .14); }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 
 @st.cache_resource
+
 def load_model():
     return joblib.load(MODEL_FILE)
+
+
+AMES_COMPARISON_FILES = {
+    "Random forest": "random_forest_model.joblib",
+    "Linear regression": "linear_regression_model.joblib",
+    "Median price baseline": "median_baseline_model.joblib",
+}
+
+
+@st.cache_resource
+def load_ames_comparison_models(filenames=None):
+    """Load every Ames model train_model.py kept, so the site can compare them.
+
+    Missing files are skipped rather than raising: an older artifacts folder that
+    only holds the selected model still works, it just shows one estimate.
+    """
+    loaded = {}
+    for name, filename in (filenames or AMES_COMPARISON_FILES).items():
+        path = ROOT / "artifacts" / filename
+        if not path.exists():
+            continue
+        try:
+            loaded[name] = joblib.load(path)
+        except Exception:
+            continue
+    return loaded
+
+
+def ames_feature_names(pipeline):
+    """Column names coming out of the Ames preprocessor, numeric first."""
+    prepare = pipeline.named_steps["prepare"]
+    one_hot = prepare.named_transformers_["neighborhood"].named_steps["one_hot"]
+    neighborhoods = one_hot.get_feature_names_out(["Neighborhood"]).tolist()
+    return AMES_NUMERIC_FEATURES + neighborhoods
+
+
+AMES_NUMERIC_FEATURES = [
+    "OverallQual", "GrLivArea", "GarageCars", "TotalBsmtSF",
+    "FullBath", "YearBuilt", "LotArea",
+]
 
 
 @st.cache_data
@@ -236,6 +520,7 @@ def show_cbs_municipality_price_trend(municipality_code):
         trend.set_index("period_label")["price_index"],
         height=115,
         use_container_width=True,
+        color="#ff4f00",
     )
 
 
@@ -418,6 +703,110 @@ def predict_address_value(dwelling, building, parcel, training_data):
     estimator, _ = train_utrecht_model(training_data)
     feature_factor = float(estimator.predict(features)[0])
     return feature_factor, features, estimator
+
+
+def postcode_area_from_value(value):
+    """Return the Dutch four-digit postcode area when one is available."""
+    text = str(value or "").strip()
+    postcode_match = re.search(r"(?<!\d)(\d{4})\s*[A-Za-z]{2}\b", text)
+    if postcode_match:
+        return int(postcode_match.group(1))
+    if re.fullmatch(r"\d{4}", text):
+        return int(text)
+    return None
+
+
+def apply_feature_factor_only_in_sample(feature_factor, postcode_value, training_data):
+    """Avoid extrapolating Utrecht/Amersfoort feature effects to unseen areas."""
+    postcode_area = postcode_area_from_value(postcode_value)
+    supported_areas = {
+        int(value)
+        for value in pd.to_numeric(training_data.get("zipcode", pd.Series(dtype=float)), errors="coerce").dropna().unique()
+    }
+    if postcode_area is not None and postcode_area in supported_areas:
+        return float(feature_factor), postcode_area, True
+    return 1.0, postcode_area, False
+
+
+@st.cache_data(ttl=86400, max_entries=2, show_spinner=False)
+def load_cbs_municipality_dwelling_areas():
+    """Average dwelling floor area per municipality (CBS 82550NED, CC BY 4.0).
+
+    This is the housing *stock* average, which is a different population from the
+    *sold* existing owner-occupied homes behind the price table. See the evaluation
+    note: the size adjustment is sensitive to this anchor being a fair description
+    of local homes.
+    """
+    columns = ["municipality_code", "avg_dwelling_area_m2", "area_year"]
+    periods = cbs_odata_items(
+        f"{CBS_DWELLING_AREA_API}/Perioden?{urlencode({'$select': 'Key,Title'})}"
+    )
+    annual = [
+        item for item in periods
+        if str(item.get("Key", "")).endswith("JJ00") and str(item.get("Title", "")).isdigit()
+    ]
+    if not annual:
+        return pd.DataFrame(columns=columns)
+    latest = max(annual, key=lambda item: item["Key"])
+    query = urlencode({
+        "$filter": (
+            f"Perioden eq '{latest['Key']}' and startswith(RegioS,'GM') "
+            "and Woningtype eq 'T001100' and Bouwjaarklasse eq 'T001018'"
+        ),
+        "$select": "RegioS,GemiddeldeOppervlakte_2",
+        "$top": "1000",
+    })
+    rows = pd.DataFrame(cbs_odata_items(f"{CBS_DWELLING_AREA_API}/TypedDataSet?{query}"))
+    if rows.empty or "RegioS" not in rows:
+        return pd.DataFrame(columns=columns)
+    rows = rows.rename(columns={
+        "RegioS": "municipality_code",
+        "GemiddeldeOppervlakte_2": "avg_dwelling_area_m2",
+    })
+    rows["avg_dwelling_area_m2"] = pd.to_numeric(rows["avg_dwelling_area_m2"], errors="coerce")
+    rows["municipality_code"] = rows["municipality_code"].astype(str).str.strip()
+    rows["area_year"] = int(str(latest["Title"]))
+    rows = rows.dropna(subset=["avg_dwelling_area_m2"])
+    return rows[columns].drop_duplicates("municipality_code").reset_index(drop=True)
+
+
+def find_municipality_dwelling_area(dwelling_areas, municipality_code):
+    """Look up one municipality's average dwelling area. Returns (area, year) or (None, None)."""
+    if dwelling_areas is None or dwelling_areas.empty:
+        return None, None
+    code = str(municipality_code or "").strip()
+    if not code:
+        return None, None
+    if not code.startswith("GM"):
+        code = f"GM{code.zfill(4)}"
+    match = dwelling_areas[dwelling_areas["municipality_code"] == code]
+    if match.empty:
+        return None, None
+    return float(match.iloc[0]["avg_dwelling_area_m2"]), int(match.iloc[0]["area_year"])
+
+
+def size_adjustment_factor(home_area_m2, municipality_avg_area_m2,
+                           elasticity=DUTCH_SIZE_ELASTICITY):
+    """Scale a municipality-average price to one home's floor area.
+
+    price(home) / price(average home) = (area_home / area_average) ** elasticity
+
+    The exponent is below 1 because smaller homes cost more per square metre.
+    Returns (factor, applied). When the inputs are unusable the factor is 1.0 and
+    applied is False, which leaves the municipality average unchanged -- the
+    behaviour HouseLens had before this adjustment existed.
+    """
+    try:
+        home = float(home_area_m2)
+        average = float(municipality_avg_area_m2)
+    except (TypeError, ValueError):
+        return 1.0, False
+    if not (math.isfinite(home) and math.isfinite(average)) or home <= 0 or average <= 0:
+        return 1.0, False
+    factor = (home / average) ** float(elasticity)
+    if not math.isfinite(factor):
+        return 1.0, False
+    return min(max(factor, SIZE_FACTOR_MIN), SIZE_FACTOR_MAX), True
 
 
 UTRECHT_FEATURE_LABELS = {
@@ -851,33 +1240,61 @@ if not st.session_state.get("show_houselens_app", False):
     st.markdown(
         """
         <style>
-          .block-container {max-width: 1180px; padding-top: 1.2rem;}
-          .hl-nav {display:flex; align-items:center; justify-content:space-between; margin:0 auto 5rem; max-width:980px;}
-          .hl-brand {color:#347cf6; font-size:1.35rem; font-weight:750; letter-spacing:-.03em;}
-          .hl-nav-note {color:#747986; font-size:.95rem;}
-          .hl-hero {text-align:center; margin:0 auto; max-width:800px;}
-          .hl-eyebrow {color:#7b8494; font-size:.82rem; letter-spacing:.09em; text-transform:uppercase;}
-          .hl-title {color:#1d2028; font-size:clamp(2.7rem, 5vw, 4.15rem); line-height:1.05; letter-spacing:-.055em; font-weight:750; margin:.9rem 0 1rem;}
-          .hl-subtitle {color:#687080; font-size:1.2rem; line-height:1.55; margin:0 auto 1.4rem; max-width:650px;}
-          .hl-trust {color:#8991a0; font-size:.88rem; text-align:center; margin-top:.75rem;}
-          .hl-stats {display:flex; justify-content:center; gap:5rem; border-top:1px solid #e8eaf0; margin:3.4rem auto 2rem; padding:2rem 1rem 0; max-width:900px; text-align:center;}
-          .hl-stat-title {color:#242733; font-size:1.05rem; font-weight:700;}
-          .hl-stat-copy {color:#858b98; font-size:.85rem; margin-top:.3rem;}
-          @media(max-width:700px) {.hl-nav{margin-bottom:3rem}.hl-stats{gap:1rem; flex-wrap:wrap}}
+          .block-container {max-width:1180px; padding:2.6rem clamp(1.1rem, 3vw, 2.4rem) 4rem;}
+          .hl-nav {display:flex; align-items:center; justify-content:space-between; gap:1rem; margin:0 auto; max-width:1180px; padding:0 0 1.1rem; border-bottom:1px solid rgba(22,21,15,.11);}
+          .hl-brand-row,.hl-nav-right {display:flex; align-items:center; gap:.8rem;}
+          .hl-brand {color:#16150f; font-family:var(--hl-serif); font-size:1.3rem; font-weight:600; letter-spacing:-.025em; white-space:nowrap;}
+          .hl-nav-note {color:#6f6a60; font-family:var(--hl-sans); font-size:.82rem;}
+          .hl-fontys-link {display:flex; align-items:center; justify-content:center; flex:0 0 auto; width:46px; height:34px; overflow:hidden; border:1px solid rgba(22,21,15,.11); border-radius:7px; background:#fff;}
+          .hl-fontys-link img {display:block; width:100%; height:100%; object-fit:contain;}
+          .hl-hero {max-width:880px; margin:0 auto; padding:4.2rem 0 2.2rem; text-align:center;}
+          .hl-eyebrow {display:inline-flex; align-items:center; gap:.55rem; color:#6f6a60; font-family:var(--hl-sans); font-size:.78rem; font-weight:500; letter-spacing:.04em; text-transform:uppercase; padding:.4rem .85rem; border:1px solid rgba(22,21,15,.11); border-radius:999px; background:#fff;}
+          .hl-flag {display:inline-flex; flex-direction:column; width:18px; height:12px; overflow:hidden; border-radius:2px; box-shadow:0 0 0 1px rgba(22, 21, 15, .18); vertical-align:middle;}
+          .hl-flag span {display:block; flex:1;}
+          .hl-flag span:nth-child(1) {background:#ae1c28;}
+          .hl-flag span:nth-child(2) {background:#ffffff;}
+          .hl-flag span:nth-child(3) {background:#21468b;}
+          .hl-title {color:#16150f; font-family:var(--hl-serif); font-size:clamp(2.2rem, 4.3vw, 3.25rem); line-height:1.12; letter-spacing:-.03em; font-weight:600; margin:1.5rem 0 1.1rem; text-wrap:balance;}
+          .hl-title em {font-style:italic; font-weight:400; color:#ff4f00;}
+          .hl-subtitle {color:#6f6a60; font-family:var(--hl-sans); font-size:1.08rem; line-height:1.6; margin:0 auto; max-width:540px;}
+          .hl-trust {display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:.5rem 1.5rem; margin:1.5rem auto 0; color:#6f6a60; font-family:var(--hl-sans); font-size:.85rem;}
+          .hl-trust-item {display:inline-flex; align-items:center; gap:.45rem;}
+          .hl-trust-icon {display:inline-block; width:5px; height:5px; border-radius:50%; background:#ff4f00;}
+          .hl-stats {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1.1rem; margin:4rem auto 0; padding:0; max-width:1180px; text-align:left;}
+          .hl-stat-card {display:block; padding:1.5rem 1.5rem 1.6rem; border:1px solid rgba(22,21,15,.11); border-radius:12px; background:#fff; box-shadow:0 1px 2px rgba(22,21,15,.04); transition:border-color .18s ease, box-shadow .18s ease;}
+          .hl-stat-card:hover {border-color:rgba(22,21,15,.2); box-shadow:0 6px 20px rgba(22,21,15,.06);}
+          .hl-stat-icon {display:block; font-family:var(--hl-sans); font-weight:500; font-size:.72rem; letter-spacing:.07em; text-transform:uppercase; color:#ff4f00; margin-bottom:.7rem;}
+          .hl-stat-title {color:#16150f; font-family:var(--hl-serif); font-size:1.18rem; font-weight:600; letter-spacing:-.02em; line-height:1.3;}
+          .hl-stat-copy {color:#6f6a60; font-size:.92rem; margin-top:.45rem; line-height:1.55;}
+          .hl-credit {margin:3rem auto 0; max-width:1180px; padding-top:1.1rem; border-top:1px solid rgba(22,21,15,.11); color:#8a847a; font-family:var(--hl-sans); font-size:.76rem; text-align:center;}
+          .hl-credit a {color:#6f6a60; border-bottom:1px solid rgba(22,21,15,.18);}
+          @media(max-width:760px) {
+            .hl-nav-note {display:none;}
+            .hl-stats {grid-template-columns:1fr; gap:.9rem; margin-top:2.6rem;}
+            .hl-hero {padding-top:2.6rem;}
+            .hl-subtitle {font-size:1rem;}
+          }
         </style>
         <div class="hl-nav">
-          <div class="hl-brand">⌂ HouseLens</div>
-          <div class="hl-nav-note">Dutch housing · Market insights · Home estimates</div>
+          <div class="hl-brand-row">
+            <div class="hl-brand">HouseLens</div>
+          </div>
+          <div class="hl-nav-right">
+            <div class="hl-nav-note">Housing insights · Netherlands</div>
+            <a class="hl-fontys-link" href="https://commons.wikimedia.org/wiki/File:Logo_van_Fontys_Hogeschool.webp" target="_blank" rel="noopener noreferrer" aria-label="Fontys logo source">
+              <img src="https://upload.wikimedia.org/wikipedia/commons/3/3e/Logo_van_Fontys_Hogeschool.webp" alt="Fontys" />
+            </a>
+          </div>
         </div>
         <div class="hl-hero">
-          <div class="hl-eyebrow">Dutch housing market intelligence</div>
-          <div class="hl-title">A clearer picture of your next home.</div>
+          <div class="hl-eyebrow"><span class="hl-flag" role="img" aria-label="Dutch flag"><span></span><span></span><span></span></span> Dutch housing market intelligence</div>
+          <div class="hl-title">A clearer picture of your <em>next home</em></div>
           <div class="hl-subtitle">Explore Dutch homes, understand the local market, and see which property details shape an estimate.</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
-    left_space, form_center, right_space = st.columns([1, 7, 1])
+    left_space, form_center, right_space = st.columns([0.85, 4, 0.85])
     with form_center:
         with st.form("houselens_home_search"):
             home_goal = st.segmented_control(
@@ -906,16 +1323,17 @@ if not st.session_state.get("show_houselens_app", False):
             st.session_state["show_houselens_app"] = True
             st.rerun()
     st.markdown(
-        '<div class="hl-trust">⌖ Official property facts &nbsp;&nbsp; · &nbsp;&nbsp; ↗ Local price trends &nbsp;&nbsp; · &nbsp;&nbsp; ◇ No sign-up</div>',
+        '<div class="hl-trust"><span class="hl-trust-item"><span class="hl-trust-icon"></span> Official property facts</span><span class="hl-trust-item"><span class="hl-trust-icon"></span> Local price trends</span><span class="hl-trust-item"><span class="hl-trust-icon"></span> No sign-up</span></div>',
         unsafe_allow_html=True,
     )
     st.markdown(
         """
         <div class="hl-stats">
-          <div><div class="hl-stat-title">Official Dutch records</div><div class="hl-stat-copy">Address and building details</div></div>
-          <div><div class="hl-stat-title">Local market context</div><div class="hl-stat-copy">CBS municipality price trends</div></div>
-          <div><div class="hl-stat-title">Buy or rent</div><div class="hl-stat-copy">Explore the housing view</div></div>
+          <div class="hl-stat-card"><span class="hl-stat-icon">Registry</span><div><div class="hl-stat-title">Official Dutch records</div><div class="hl-stat-copy">Address and building details for homes across the Netherlands.</div></div></div>
+          <div class="hl-stat-card"><span class="hl-stat-icon">Market</span><div><div class="hl-stat-title">Local market context</div><div class="hl-stat-copy">CBS municipality price trends to put an estimate in context.</div></div></div>
+          <div class="hl-stat-card"><span class="hl-stat-icon">Choice</span><div><div class="hl-stat-title">Buy or rent</div><div class="hl-stat-copy">Explore the housing options that fit your plans.</div></div></div>
         </div>
+        <div class="hl-credit">Fontys logo by Fontys, via Wikimedia Commons · Used unchanged under <a href="https://creativecommons.org/licenses/by-sa/2.5/" target="_blank" rel="noopener noreferrer">CC BY-SA 2.5</a>.</div>
         """,
         unsafe_allow_html=True,
     )
@@ -949,6 +1367,12 @@ utrecht_training_data = load_utrecht_training_data(
 )
 sale_calibrations = load_sale_calibrations()
 try:
+    cbs_dwelling_areas = load_cbs_municipality_dwelling_areas()
+except Exception:
+    cbs_dwelling_areas = pd.DataFrame(
+        columns=["municipality_code", "avg_dwelling_area_m2", "area_year"]
+    )
+try:
     cbs_municipality_prices = load_cbs_municipality_prices()
 except Exception:
     cbs_municipality_prices = pd.DataFrame(
@@ -974,11 +1398,7 @@ tab_browse, tab_predict, tab_trends, tab_results, tab_search = st.tabs([
 
 with tab_browse:
     st.subheader("Housing data" if housing_goal == "Buy" else "Rental homes")
-    st.caption(
-        "Search Dutch building records and browse permitted listings. Sale estimates use a CBS municipality benchmark. "
-        "The sale feed checks automatically "
-        "no more than once per hour; it does not provide photos, and a rental feed is not connected."
-    )
+    st.caption("Search an address for official home facts, local market context and an indicative sale estimate.")
     if st.button(
         "Refresh CBS market data",
         key="refresh_cbs_market_data",
@@ -1024,10 +1444,7 @@ with tab_browse:
     address_matches = st.session_state.get("bag_address_matches", [])
     if address_matches:
         st.markdown("#### Official property record")
-        st.caption(
-            f"Choose one of up to {len(address_matches)} matching registered addresses. "
-            "These are building records, not proof that the home is currently for sale or rent."
-        )
+        st.caption(f"{len(address_matches)} matching registered addresses")
         selected_address_index = st.selectbox(
             "Matching registered addresses",
             options=list(range(len(address_matches))),
@@ -1035,6 +1452,10 @@ with tab_browse:
             key="bag_address_choice",
         )
         selected_address = address_matches[selected_address_index]
+        st.session_state.pop("forecast_home_price_eur", None)
+        st.session_state["forecast_home_address"] = selected_address.get(
+            "weergavenaam", "selected property"
+        )
         dwelling = None
         bag_building = None
         parcel = None
@@ -1079,15 +1500,32 @@ with tab_browse:
                     st.metric("Build year", str(build_year) if build_year else "Unavailable")
                 with area_cols[2]:
                     st.metric("Cadastral parcel", f"{plot_area} m²" if plot_area else "Unavailable")
-                st.caption(
-                    f"Use: {bag_props.get('gebruiksdoel', 'not recorded')} · "
-                    f"BAG status: {bag_props.get('status', 'not recorded')}"
-                )
+                with st.expander("Address record details"):
+                    st.caption(
+                        f"Use: {bag_props.get('gebruiksdoel', 'not recorded')} · "
+                        f"BAG status: {bag_props.get('status', 'not recorded')}"
+                    )
                 if housing_goal == "Buy":
+                    sample_areas = pd.to_numeric(
+                        utrecht_training_data.get("house-area", pd.Series(dtype=float)),
+                        errors="coerce",
+                    ).dropna()
+                    sample_area_min = float(sample_areas.min()) if not sample_areas.empty else None
+                    sample_area_max = float(sample_areas.max()) if not sample_areas.empty else None
                     if utrecht_training_data.empty:
                         st.warning("The Dutch price model could not load its local training data.")
                     elif official_area is None:
                         st.info("A BAG floor area is needed to estimate a sale value for this address.")
+                    elif (
+                        sample_area_min is not None
+                        and sample_area_max is not None
+                        and not sample_area_min <= float(official_area) <= sample_area_max
+                    ):
+                        st.warning(
+                            f"No model price shown: this home’s {float(official_area):g} m² floor area is outside "
+                            f"the model sample ({sample_area_min:g}–{sample_area_max:g} m²). "
+                            "A price estimate here would rely on unsupported extrapolation."
+                        )
                     else:
                         area_price = find_cbs_area_price(
                             cbs_municipality_prices,
@@ -1100,164 +1538,259 @@ with tab_browse:
                                 "so HouseLens is not showing an unsupported address estimate."
                             )
                         else:
-                            feature_factor, estimate_features, estimator = predict_address_value(
-                                dwelling, bag_building, parcel, utrecht_training_data
+                            postcode_area = postcode_area_from_value(
+                                selected_address.get("postcode")
+                                or selected_address.get("weergavenaam")
+                            )
+                            municipality_avg_area, area_year = find_municipality_dwelling_area(
+                                cbs_dwelling_areas, area_price["municipality_code"]
+                            )
+                            size_factor, size_applied = size_adjustment_factor(
+                                official_area, municipality_avg_area
                             )
                             area_average = float(area_price["average_price_eur"])
                             market_baseline = float(area_price["market_adjusted_price_eur"])
                             market_change = area_price["market_adjustment_pct"]
                             market_period = area_price["market_index_period"]
-                            model_prediction = market_baseline * feature_factor
+                            condition_key = "property_condition_" + re.sub(
+                                r"[^a-z0-9]+",
+                                "_",
+                                str(selected_address.get("weergavenaam", "selected")).casefold(),
+                            )[:64]
+                            condition_score = st.slider(
+                                "Property condition · 1 = needs major work, 10 = excellent",
+                                min_value=1,
+                                max_value=10,
+                                value=5,
+                                help="Each point changes the estimate by 2.5%. This is a user-selected scenario adjustment, not a factor learned by the Dutch model.",
+                                key=condition_key,
+                            )
+                            condition_adjustment_pct = (condition_score - 5) * 2.5
+                            model_prediction = (
+                                market_baseline
+                                * size_factor
+                                * (1 + condition_adjustment_pct / 100)
+                            )
+                            maximum_bid = model_prediction * 1.05
+                            st.session_state["forecast_home_price_eur"] = model_prediction
+                            st.session_state["forecast_home_address"] = selected_address.get(
+                                "weergavenaam", "selected property"
+                            )
                             sale_reference = find_sale_calibration(
                                 selected_address.get("weergavenaam"), sale_calibrations
                             )
-                            market_note = (
-                                f" through {market_period}."
-                                if isinstance(market_period, str)
-                                else ". No local index update was available."
-                            )
                             with st.container(border=True):
-                                title = (
-                                    "**HouseLens sale-informed value**"
-                                    if sale_reference is not None
-                                    else "**HouseLens estimated sale value**"
-                                )
-                                st.markdown(title)
-                                estimate_cols = st.columns([1.0, 1.0, 0.8, 1.45])
+                                st.markdown("**HouseLens estimated sale value**")
+                                estimate_cols = st.columns([1.4, 1.1, 1.0])
                                 with estimate_cols[0]:
-                                    if sale_reference is not None:
-                                        sale_floor = float(sale_reference["sale_price_lower_bound_eur"])
-                                        st.metric("Sale-informed value floor", f"€{sale_floor:,.0f}+")
-                                    else:
-                                        st.metric("HouseLens estimate", f"€{model_prediction:,.0f}")
+                                    st.metric("HouseLens estimate", f"€{model_prediction:,.0f}")
                                 with estimate_cols[1]:
-                                    st.metric("CBS baseline after index", f"€{market_baseline:,.0f}")
+                                    st.metric(
+                                        "Maximum bid guide (+5%)",
+                                        f"€{maximum_bid:,.0f}",
+                                        help="Adds a 5% bidding buffer to the HouseLens estimate. It does not account for repairs, financing, affordability, or bidding competition.",
+                                    )
                                 with estimate_cols[2]:
                                     st.metric(
                                         "Market update",
                                         f"{market_change:+.1f}%" if pd.notna(market_change) else "Unavailable",
                                         delta=market_period if isinstance(market_period, str) else None,
                                     )
-                                with estimate_cols[3]:
+                                st.warning(ESTIMATE_DISCLAIMER)
+                                with st.expander("Monthly payment estimate (indicative, not financial advice)"):
+                                    payment_cols = st.columns(2)
+                                    with payment_cols[0]:
+                                        down_payment_pct = st.number_input(
+                                            "Down payment (%)",
+                                            min_value=0.0,
+                                            max_value=100.0,
+                                            value=20.0,
+                                            step=5.0,
+                                            key="property_down_payment_pct",
+                                        )
+                                    with payment_cols[1]:
+                                        annual_interest_pct = st.number_input(
+                                            "Annual interest rate (%)",
+                                            min_value=0.0,
+                                            max_value=20.0,
+                                            value=4.0,
+                                            step=0.25,
+                                            key="property_annual_interest_pct",
+                                        )
+                                    loan_principal = model_prediction * (1 - down_payment_pct / 100)
+                                    monthly_rate = annual_interest_pct / 1200
+                                    number_of_payments = 30 * 12
+                                    monthly_payment = (
+                                        loan_principal / number_of_payments
+                                        if monthly_rate == 0
+                                        else loan_principal * monthly_rate
+                                        / (1 - (1 + monthly_rate) ** -number_of_payments)
+                                    )
+                                    st.metric(
+                                        "Indicative principal and interest / month",
+                                        f"€{monthly_payment:,.0f}",
+                                    )
+                                    st.warning(MORTGAGE_DISCLAIMER)
+                                with st.expander("How this estimate works"):
                                     show_cbs_municipality_price_trend(area_price["municipality_code"])
                                 municipality = str(area_price["municipality"]).replace(" (gemeente)", "")
-                                st.caption(
-                                    f"CBS area baseline for {municipality}: €{market_baseline:,.0f}, starting from the "
-                                    f"{int(area_price['year'])} average of €{area_average:,.0f} and updated by the local house-price index"
-                                    f"{market_note} The feature adjustment comes from a Random Forest trained on {len(utrecht_training_data):,} "
-                                    f"sample records from Utrecht and Amersfoort postcode areas ({feature_factor:.2f}×). "
-                                    "It learns property-feature differences within those areas and does not use tax values."
+                                index_label = (
+                                    f"CBS index through {market_period}"
+                                    if isinstance(market_period, str)
+                                    else "CBS index update unavailable"
+                                )
+                                feature_context = (
+                                    f"Size adjustment {size_factor:.2f}× "
+                                    f"({float(official_area):g} m² vs {municipality_avg_area:g} m² local average)"
+                                    if size_applied
+                                    else "No size adjustment — local average floor area unavailable"
                                 )
                                 st.caption(
-                                    "The CBS figure is an average of existing homes, not a comparable sale for this address. "
-                                    "This demonstration does not include a Capelle-specific property-sales training set, "
-                                    "so this is not a formal valuation. Missing house details use sample medians."
+                                    f"{municipality} · {index_label} · {feature_context} · "
+                                    f"Condition {condition_score}/10 ({condition_adjustment_pct:+.1f}%)"
                                 )
-                                if sale_reference is not None:
-                                    st.info(
-                                        f"This address has a user-reported sale price above €{sale_floor:,.0f}. "
-                                        f"The feature model alone estimates €{model_prediction:,.0f}; the sale figure is shown "
-                                        "as a property-specific lower-bound reference, not as an independently predicted exact price. "
-                                        "It does not change estimates for other homes."
+                                with st.expander("Estimate details and model reasons"):
+                                    st.write(
+                                        f"The estimate starts from the {int(area_price['year'])} CBS municipality average "
+                                        f"of €{area_average:,.0f}, updated with the local house-price index. It is then "
+                                        f"scaled from the average local home to this one by floor area, using "
+                                        f"price ∝ area^{DUTCH_SIZE_ELASTICITY:g}. The exponent is below 1 because smaller homes "
+                                        f"cost more per square metre; it was fitted on the "
+                                        f"{len(utrecht_training_data):,} Utrecht and Amersfoort sample records. Tax values are not used."
                                     )
-                                show_utrecht_prediction_reasons(
-                                    estimator, estimate_features, utrecht_training_data, market_baseline
-                                )
-                                st.link_button(
-                                    "CBS price data source",
-                                    CBS_MUNICIPAL_PRICE_PAGE,
-                                    icon=":material/open_in_new:",
-                                )
-                                st.link_button(
-                                    "CBS municipality price index",
-                                    CBS_MUNICIPAL_INDEX_PAGE,
-                                    icon=":material/open_in_new:",
-                                )
-                if three_d_facts:
-                    st.markdown("**3DBAG building model**")
-                    model_cols = st.columns(3)
-                    with model_cols[0]:
-                        floors = three_d_facts.get("b3_bouwlagen")
-                        st.metric("Modelled floors", str(floors) if floors is not None else "Unavailable")
-                    with model_cols[1]:
-                        volume = three_d_facts.get("b3_volume_lod13")
-                        st.metric("Modelled volume", f"{volume:,.0f} m³" if volume else "Unavailable")
-                    with model_cols[2]:
-                        footprint = three_d_facts.get("b3_opp_grond")
-                        st.metric("Building footprint", f"{footprint:g} m²" if footprint else "Unavailable")
-                point = dwelling.get("geometry", {}).get("coordinates")
-                if isinstance(point, list) and len(point) >= 2:
-                    map_layers = []
-                    if parcel and parcel.get("geometry"):
+                                    if size_applied:
+                                        st.caption(
+                                            f"This home is {float(official_area):g} m². The average dwelling in {municipality} "
+                                            f"is {municipality_avg_area:g} m² (CBS {area_year}), giving a size adjustment of "
+                                            f"{size_factor:.2f}×."
+                                        )
+                                    else:
+                                        st.info(
+                                            "No average local floor area was available for this municipality, so the estimate "
+                                            "is the municipality average without a size adjustment. For a home that is much "
+                                            "smaller or larger than average, expect a correspondingly large error."
+                                        )
+                                    st.caption(
+                                        "This is an indicative demonstration, not a formal valuation. The CBS price is a "
+                                        "municipality average across all sold homes, not a comparable sale for this address, "
+                                        "and the floor-area average describes the whole housing stock rather than the homes "
+                                        "actually sold. Measured on the sample, predicting an unseen postcode area this way "
+                                        "gave about 4% average error, but that test assumed the local averages describe the "
+                                        "area well; where they do not, the error grows quickly. Condition, renovation "
+                                        "quality, plot and exact street are not modelled."
+                                    )
+                                    if sale_reference is not None:
+                                        sale_floor = float(sale_reference["sale_price_lower_bound_eur"])
+                                        st.info(
+                                            f"User-reported sale reference: above €{sale_floor:,.0f}. "
+                                            f"The current HouseLens estimate is €{model_prediction:,.0f}; the reference is a "
+                                            "lower-bound validation context only. It is not used to set this estimate or other homes."
+                                        )
+                                    source_cols = st.columns(3)
+                                    with source_cols[0]:
+                                        st.link_button(
+                                            "CBS price data",
+                                            CBS_MUNICIPAL_PRICE_PAGE,
+                                            icon=":material/open_in_new:",
+                                        )
+                                    with source_cols[1]:
+                                        st.link_button(
+                                            "CBS price index",
+                                            CBS_MUNICIPAL_INDEX_PAGE,
+                                            icon=":material/open_in_new:",
+                                        )
+                                    with source_cols[2]:
+                                        st.link_button(
+                                            "CBS floor area",
+                                            CBS_DWELLING_AREA_PAGE,
+                                            icon=":material/open_in_new:",
+                                        )
+                with st.expander("Building details, map and official sources"):
+                    if three_d_facts:
+                        st.markdown("**3DBAG building model**")
+                        model_cols = st.columns(3)
+                        with model_cols[0]:
+                            floors = three_d_facts.get("b3_bouwlagen")
+                            st.metric("Modelled floors", str(floors) if floors is not None else "Unavailable")
+                        with model_cols[1]:
+                            volume = three_d_facts.get("b3_volume_lod13")
+                            st.metric("Modelled volume", f"{volume:,.0f} m³" if volume else "Unavailable")
+                        with model_cols[2]:
+                            footprint = three_d_facts.get("b3_opp_grond")
+                            st.metric("Building footprint", f"{footprint:g} m²" if footprint else "Unavailable")
+                    point = dwelling.get("geometry", {}).get("coordinates")
+                    if isinstance(point, list) and len(point) >= 2:
+                        map_layers = []
+                        if parcel and parcel.get("geometry"):
+                            map_layers.append(pdk.Layer(
+                                "GeoJsonLayer",
+                                data={
+                                    "type": "Feature",
+                                    "geometry": parcel["geometry"],
+                                    "properties": parcel_props,
+                                },
+                                get_fill_color=[255, 79, 0, 60],
+                                get_line_color=[255, 79, 0, 220],
+                                line_width_min_pixels=2,
+                                filled=True,
+                                stroked=True,
+                                pickable=False,
+                            ))
                         map_layers.append(pdk.Layer(
-                            "GeoJsonLayer",
-                            data={
-                                "type": "Feature",
-                                "geometry": parcel["geometry"],
-                                "properties": parcel_props,
-                            },
-                            get_fill_color=[37, 99, 235, 35],
-                            get_line_color=[37, 99, 235, 230],
-                            line_width_min_pixels=2,
-                            filled=True,
-                            stroked=True,
-                            pickable=False,
+                            "ScatterplotLayer",
+                            data=[{"lon": point[0], "lat": point[1]}],
+                            get_position="[lon, lat]",
+                            get_color=[255, 79, 0, 255],
+                            get_radius=6,
+                            radius_min_pixels=6,
+                            radius_max_pixels=10,
                         ))
-                    map_layers.append(pdk.Layer(
-                        "ScatterplotLayer",
-                        data=[{"lon": point[0], "lat": point[1]}],
-                        get_position="[lon, lat]",
-                        get_color=[15, 118, 110, 220],
-                        get_radius=6,
-                        radius_min_pixels=6,
-                        radius_max_pixels=10,
-                    ))
-                    st.pydeck_chart(
-                        pdk.Deck(
-                            map_style=None,
-                            initial_view_state=pdk.ViewState(
-                                latitude=point[1], longitude=point[0], zoom=18, pitch=0
+                        st.pydeck_chart(
+                            pdk.Deck(
+                                map_style=None,
+                                initial_view_state=pdk.ViewState(
+                                    latitude=point[1], longitude=point[0], zoom=18, pitch=0
+                                ),
+                                layers=map_layers,
                             ),
-                            layers=map_layers,
-                        ),
-                        height=320,
-                    )
-                    if parcel:
-                        st.caption("Map outline is from the public cadastral map and is for location context, not a boundary survey.")
-                source_cols = st.columns(3)
-                bag_url = (
-                    f"{BAG_API_URL}/collections/verblijfsobject/items?f=html&"
-                    f"{urlencode({'identificatie': dwelling_id})}"
-                )
-                with source_cols[0]:
-                    st.link_button("Open BAG record", bag_url, icon=":material/open_in_new:")
-                if parcel:
-                    parcel_params = urlencode({
-                        "akr_kadastrale_gemeente_code_waarde": parcel_props.get("akr_kadastrale_gemeente_code_waarde", ""),
-                        "sectie": parcel_props.get("sectie", ""),
-                        "perceelnummer": parcel_props.get("perceelnummer", ""),
-                    })
-                    with source_cols[1]:
-                        st.link_button(
-                            "Open cadastral data",
-                            f"{BRK_API_URL}/collections/perceel/items?f=html&{parcel_params}",
-                            icon=":material/open_in_new:",
+                            height=320,
                         )
-                if bag_building:
-                    building_id = bag_building.get("properties", {}).get("identificatie")
-                    if building_id:
-                        with source_cols[2]:
+                        if parcel:
+                            st.caption("Map outline is from the public cadastral map and is for location context, not a boundary survey.")
+                    source_cols = st.columns(3)
+                    bag_url = (
+                        f"{BAG_API_URL}/collections/verblijfsobject/items?f=html&"
+                        f"{urlencode({'identificatie': dwelling_id})}"
+                    )
+                    with source_cols[0]:
+                        st.link_button("Open BAG record", bag_url, icon=":material/open_in_new:")
+                    if parcel:
+                        parcel_params = urlencode({
+                            "akr_kadastrale_gemeente_code_waarde": parcel_props.get("akr_kadastrale_gemeente_code_waarde", ""),
+                            "sectie": parcel_props.get("sectie", ""),
+                            "perceelnummer": parcel_props.get("perceelnummer", ""),
+                        })
+                        with source_cols[1]:
                             st.link_button(
-                                "Open 3DBAG model",
-                                f"{THREEDBAG_API_URL}/NL.IMBAG.Pand.{building_id}",
+                                "Open cadastral data",
+                                f"{BRK_API_URL}/collections/perceel/items?f=html&{parcel_params}",
                                 icon=":material/open_in_new:",
                             )
-                st.caption(
-                    "Official registries provide address, area, year, parcel, and modelled building facts. "
-                    "They do not provide current asking prices, room counts, availability, or listing photos. "
-                    "BAG floor area can differ from an advert's measured living area, so HouseLens keeps the sources separate."
-                )
-                st.caption("Sources: PDOK/Kadaster Locatieserver, BAG and BRK; 3DBAG building model (CC BY 4.0).")
+                    if bag_building:
+                        building_id = bag_building.get("properties", {}).get("identificatie")
+                        if building_id:
+                            with source_cols[2]:
+                                st.link_button(
+                                    "Open 3DBAG model",
+                                    f"{THREEDBAG_API_URL}/NL.IMBAG.Pand.{building_id}",
+                                    icon=":material/open_in_new:",
+                                )
+                    st.caption(
+                        "Official registries provide address, area, year, parcel, and modelled building facts. "
+                        "They do not provide current asking prices, room counts, availability, or listing photos. "
+                        "BAG floor area can differ from an advert's measured living area, so HouseLens keeps the sources separate."
+                    )
+                    st.caption("Sources: PDOK/Kadaster Locatieserver, BAG and BRK; 3DBAG building model (CC BY 4.0).")
             else:
                 st.info("The address is registered, but its BAG dwelling details were not returned by the service.")
 
@@ -1325,22 +1858,6 @@ with tab_browse:
             )
 
     if not listings.empty:
-        filter_city, filter_price, filter_rooms = st.columns([1.3, 1, 1])
-        with filter_city:
-            cities = ["All locations", *sorted(listings["city"].fillna("").astype(str).unique())]
-            selected_city = st.selectbox("Location", cities)
-        with filter_price:
-            max_price = int(listings["price"].dropna().max()) if listings["price"].notna().any() else 0
-            price_limit = st.number_input(
-                "Maximum price" + (" per month" if housing_goal == "Rent" else ""),
-                min_value=0,
-                max_value=max(max_price, 0),
-                value=max(max_price, 0),
-                step=100 if housing_goal == "Rent" else 10000,
-            )
-        with filter_rooms:
-            minimum_rooms = st.selectbox("Minimum rooms", ["Any", 1, 2, 3, 4, 5])
-
         filtered = listings.copy()
         if address_query.strip():
             query = address_query.strip().casefold()
@@ -1352,16 +1869,100 @@ with tab_browse:
                 .str.casefold()
             )
             filtered = filtered[searchable.str.contains(query, regex=False)]
-        if selected_city != "All locations":
-            filtered = filtered[filtered["city"].astype(str) == selected_city]
-        if price_limit:
-            filtered = filtered[filtered["price"].fillna(0) <= price_limit]
-        if minimum_rooms != "Any":
-            filtered = filtered[filtered["rooms"].fillna(0) >= minimum_rooms]
         st.caption(f"{len(filtered)} homes found · listing photos and details appear when supplied by the source.")
 
         if filtered.empty:
-            st.info("No homes match these filters. Try a higher budget or a different location.")
+            with st.container(border=True):
+                property_label = st.session_state.get(
+                    "forecast_home_address",
+                    st.session_state.get("bag_address_query", "this property"),
+                )
+                matched_price = None
+                street_part = str(property_label).split(",", 1)[0].casefold()
+                address_tokens = [
+                    token for token in re.findall(r"[a-z]+|[0-9]+", street_part)
+                    if len(token) > 1
+                ]
+                if any(token.isdigit() for token in address_tokens):
+                    listing_text = (
+                        listings[["title", "city"]]
+                        .fillna("")
+                        .astype(str)
+                        .agg(" ".join, axis=1)
+                        .str.casefold()
+                    )
+                    address_matches_listing = listing_text.map(
+                        lambda text: all(token in text for token in address_tokens)
+                    )
+                    usable_matches = listings.loc[
+                        address_matches_listing
+                        & listings["price"].notna()
+                        & listings["price"].gt(0),
+                        "price",
+                    ]
+                    if not usable_matches.empty:
+                        matched_price = float(usable_matches.median())
+
+                default_price = (
+                    max(0, int(round(matched_price / 1000) * 1000))
+                    if matched_price is not None
+                    else 0
+                )
+                st.subheader(
+                    "Already bought a house? Check its future!"
+                    if housing_goal == "Buy"
+                    else "Already renting? Check your rent outlook!"
+                )
+                property_price = st.number_input(
+                    "Current price for this property (€)",
+                    min_value=0,
+                    value=default_price,
+                    step=5000,
+                    key=f"forecast_property_price_{property_label}",
+                    help=(
+                        "Uses a matching permitted listing price when one is available. Otherwise enter the "
+                        "current asking or sale price yourself; BAG records and the area median are not substitutes "
+                        "for this property’s actual price."
+                    ),
+                )
+                if property_price > 0:
+                    years_ahead = list(range(16))
+                    start_year = datetime.now().year
+                    projection = pd.DataFrame(
+                        {
+                            "Cautious · 2%": [
+                                property_price * (1.02 ** year) for year in years_ahead
+                            ],
+                            "Steady · 4%": [
+                                property_price * (1.04 ** year) for year in years_ahead
+                            ],
+                            "Faster · 6%": [
+                                property_price * (1.06 ** year) for year in years_ahead
+                            ],
+                        },
+                        index=pd.Index(
+                            [start_year + year for year in years_ahead],
+                            name="Year",
+                        ),
+                    )
+                    price_source = (
+                        "matching permitted listing price"
+                        if matched_price is not None
+                        else "entered current property price"
+                    )
+                    st.caption(
+                        f"Starts at €{property_price:,.0f} for {property_label} ({price_source}). "
+                        "The lines show 2%, 4% and 6% annual-growth scenarios."
+                    )
+                    st.line_chart(projection, height=320, color=["#c9c3b6", "#8a847a", "#ff4f00"])
+                    st.caption(
+                        "Illustrative scenarios only. Long-range growth assumptions are not a trained forecast "
+                        "or a formal valuation."
+                    )
+                else:
+                    st.caption(
+                        "Enter this home’s current asking or sale price above to see its 10–15 year scenarios."
+                    )
         else:
             cards = st.columns(3)
             for index, (_, listing) in enumerate(filtered.iterrows()):
@@ -1424,13 +2025,14 @@ with tab_predict:
         st.error("The CBS municipality price benchmark is unavailable, so HouseLens cannot calculate a location-based Dutch estimate right now.")
     else:
         st.write(
-            "Choose a municipality and enter the home’s details. HouseLens starts with that municipality’s latest CBS average sale price, then adjusts it using a model trained on property features. "
+            "Choose a municipality and enter the home’s details. HouseLens starts with the latest CBS average sale price, "
+            "then applies sample property effects only when the postcode area is represented in the training data. "
             "This model is separate from the Ames, Iowa demo below."
         )
         st.caption(
             f"Feature model: {len(utrecht_training_data):,} sample records from Utrecht and Amersfoort. "
-            "Training targets are normalized within each sample postcode area so the model learns house-feature differences, "
-            "not postcode prices. The CBS municipal average supplies the location baseline. Tax values are not used."
+            "Training targets are normalized within each sample postcode area. For other postcode areas, the estimate uses "
+            "the CBS location baseline without extrapolating the sample’s feature effects. Tax values are not used."
         )
 
         def median_or(column, fallback=0.0):
@@ -1451,6 +2053,11 @@ with tab_predict:
                     "Municipality",
                     municipality_codes,
                     format_func=lambda code: municipality_names.get(code, code),
+                )
+                estimate_postcode_area = st.text_input(
+                    "Postcode area (optional, four digits)",
+                    placeholder="For example, 3528",
+                    help="Property-feature adjustments are used only for postcode areas represented in the small training sample.",
                 )
                 estimate_buildyear = st.number_input(
                     "Build year", min_value=1800, max_value=2026,
@@ -1491,6 +2098,13 @@ with tab_predict:
                     "Monument flag", monument_options,
                     format_func=lambda value: "Yes" if value == 1 else "No",
                 )
+                estimate_condition = st.slider(
+                    "Property condition · 1 = needs major work, 10 = excellent",
+                    min_value=1,
+                    max_value=10,
+                    value=5,
+                    help="Each point changes the estimate by 2.5%. This transparent adjustment is not learned by the Dutch model.",
+                )
             estimate_utrecht = st.form_submit_button("Estimate Dutch home value", type="primary")
 
         if estimate_utrecht:
@@ -1501,29 +2115,30 @@ with tab_predict:
             market_baseline = float(area_price["market_adjusted_price_eur"])
             market_change = area_price["market_adjustment_pct"]
             market_period = area_price["market_index_period"]
-            utrecht_model, training_rows = train_utrecht_model(utrecht_training_data)
-            example_home = pd.DataFrame(
-                [{
-                    "lot-len": estimate_lot_length,
-                    "lot-width": estimate_lot_width,
-                    "lot-area": estimate_lot_area,
-                    "house-area": estimate_house_area,
-                    "garden-size": estimate_garden,
-                    "balcony": estimate_balcony,
-                    "buildyear": estimate_buildyear,
-                    "bathrooms": estimate_bathrooms,
-                    "energy-eff": estimate_energy,
-                    "monument": estimate_monument,
-                }],
-                columns=UTRECHT_MODEL_FEATURES,
+            training_rows = len(utrecht_training_data)
+            postcode_area = postcode_area_from_value(estimate_postcode_area)
+            municipality_avg_area, area_year = find_municipality_dwelling_area(
+                cbs_dwelling_areas, estimate_municipality
             )
-            feature_factor = float(utrecht_model.predict(example_home)[0])
-            prediction = market_baseline * feature_factor
+            size_factor, size_applied = size_adjustment_factor(
+                estimate_house_area, municipality_avg_area
+            )
+            condition_adjustment_pct = (estimate_condition - 5) * 2.5
+            prediction = (
+                market_baseline
+                * size_factor
+                * (1 + condition_adjustment_pct / 100)
+            )
+            maximum_bid = prediction * 1.05
             estimate_cols = st.columns([1.0, 1.0, 0.8, 1.45])
             with estimate_cols[0]:
                 st.metric("HouseLens estimate", f"€{prediction:,.0f}")
             with estimate_cols[1]:
-                st.metric("CBS baseline after index", f"€{market_baseline:,.0f}")
+                st.metric(
+                    "Maximum bid guide (+5%)",
+                    f"€{maximum_bid:,.0f}",
+                    help="Adds a 5% bidding buffer to the HouseLens estimate. It does not account for repairs, financing, affordability, or bidding competition.",
+                )
             with estimate_cols[2]:
                 st.metric(
                     "Market update",
@@ -1532,6 +2147,11 @@ with tab_predict:
                 )
             with estimate_cols[3]:
                 show_cbs_municipality_price_trend(estimate_municipality)
+            st.warning(ESTIMATE_DISCLAIMER)
+            st.caption(
+                f"Property condition {estimate_condition}/10 applies a "
+                f"{condition_adjustment_pct:+.1f}% user-selected adjustment; this effect is not learned from the training data."
+            )
             municipality = str(area_price["municipality"]).replace(" (gemeente)", "")
             market_note = (
                 f" through {market_period}."
@@ -1541,12 +2161,26 @@ with tab_predict:
             st.caption(
                 f"CBS area baseline for {municipality}: €{market_baseline:,.0f}, starting from the "
                 f"{int(area_price['year'])} average of €{area_average:,.0f} and updated by the local price index{market_note} "
-                f"Feature model trained on {training_rows} Utrecht/Amersfoort sample records; feature adjustment {feature_factor:.2f}×. "
-                "Missing facts on address lookups are filled with sample medians. This is a demonstration, not an appraisal."
+                + (
+                    f"The average dwelling there is {municipality_avg_area:g} m² (CBS {area_year}); scaling that average "
+                    f"to this home's {estimate_house_area:g} m² with price ∝ area^{DUTCH_SIZE_ELASTICITY:g} gives a "
+                    f"{size_factor:.2f}× size adjustment. "
+                    if size_applied
+                    else "No average local floor area was available for this municipality, so no size adjustment was applied. "
+                )
+                + "The maximum bid guide adds 5% to the estimate; it is not an appraisal or a personal affordability limit."
             )
-            show_utrecht_prediction_reasons(
-                utrecht_model, example_home, utrecht_training_data, market_baseline
+            st.caption(
+                f"The size exponent was fitted on {training_rows} Utrecht and Amersfoort sample records. "
+                "Tested by holding out a whole postcode area, this gave about 4% average error — but only while the "
+                "local averages describe the area's homes well. The CBS floor-area figure covers the whole housing "
+                "stock, not the homes actually sold, so treat the estimate as indicative."
             )
+            if not size_applied:
+                st.info(
+                    "Without a local average floor area, HouseLens shows the municipality average. That average spans "
+                    "every size of home sold, so it will be well above the mark for a small home and below it for a large one."
+                )
             st.link_button(
                 "CBS price data source",
                 CBS_MUNICIPAL_PRICE_PAGE,
@@ -1585,22 +2219,87 @@ with tab_predict:
             "LotArea": lot_area,
             "Neighborhood": neighborhood,
         }])
-        estimate = float(model.predict(house)[0])
-        margin = info["selected_model_test_mae_usd"]
-        st.metric("Estimated historical sale price", f"${estimate:,.0f}")
-        st.write(f"A rough reference using the test-set average error is **${max(0, estimate-margin):,.0f} to ${estimate+margin:,.0f}**. This is not a formal prediction interval.")
-        st.caption("This model learned from past Ames sales. It has not been trained on Dutch homes.")
+        comparison_models = load_ames_comparison_models(
+            info.get("comparison_models") or AMES_COMPARISON_FILES
+        )
+        model_scores = info.get("model_scores", {})
+        selected_name = info.get("selected_model", "Random forest")
+        shown = [name for name in ("Random forest", "Linear regression") if name in comparison_models]
+
+        if not shown:
+            # Older artifacts folder: only the selected model was saved.
+            estimate = float(model.predict(house)[0])
+            margin = info["selected_model_test_mae_usd"]
+            st.metric("Estimated historical sale price", f"${estimate:,.0f}")
+            st.caption(
+                "Only the selected model is saved in `artifacts/`. Run `python train_model.py` "
+                "to regenerate the others and compare them here."
+            )
+        else:
+            estimates = {}
+            columns = st.columns(len(shown))
+            for column, name in zip(columns, shown):
+                estimates[name] = float(comparison_models[name].predict(house)[0])
+                mae = model_scores.get(name, {}).get("MAE_USD")
+                with column:
+                    st.metric(
+                        f"{name} — selected" if name == selected_name else name,
+                        f"${estimates[name]:,.0f}",
+                        help=(
+                            "Chosen for the website because it had the lowest holdout error."
+                            if name == selected_name
+                            else "Shown for comparison. Not the model the website selected."
+                        ),
+                    )
+                    if mae:
+                        st.caption(
+                            f"Holdout MAE \\${mae:,.0f} → roughly "
+                            f"\\${max(0, estimates[name] - mae):,.0f}–\\${estimates[name] + mae:,.0f}. "
+                            "An average error, not a prediction interval."
+                        )
+
+            if len(estimates) == 2:
+                forest, linear = estimates["Random forest"], estimates["Linear regression"]
+                gap = forest - linear
+                share = abs(gap) / max(forest, linear) * 100
+                st.caption(
+                    f"The two models disagree by \\${abs(gap):,.0f} on this house "
+                    f"({share:.1f}% of the larger estimate); the random forest is "
+                    f"{'higher' if gap > 0 else 'lower'}. Linear regression fits one straight-line "
+                    "effect per feature, so it tends to pull extreme houses toward the middle. The "
+                    "random forest can bend, which is why it scored better on the holdout set — but "
+                    "a wide gap here is a signal that this particular house is one neither model is "
+                    "confident about."
+                )
+
+            baseline = comparison_models.get("Median price baseline")
+            if baseline is not None:
+                flat = float(baseline.predict(house)[0])
+                st.caption(
+                    f"For reference, the median-price baseline ignores every input you set and always "
+                    f"answers \\${flat:,.0f}. Both models above have to beat that to be worth having."
+                )
+        st.caption("These models learned from past Ames sales. They have not been trained on Dutch homes.")
 
 with tab_trends:
     st.subheader("Historical median sale prices")
     selected_area = st.selectbox("Choose an Ames neighborhood", sorted(trend["Neighborhood"].unique()))
     area_data = trend[trend["Neighborhood"] == selected_area].sort_values("Year")
-    fig, ax = plt.subplots(figsize=(8, 4))
-    ax.plot(area_data["Year"], area_data["MedianSalePrice"], marker="o", color="#2563eb")
-    ax.set_xlabel("Year sold")
-    ax.set_ylabel("Median sale price (USD)")
-    ax.set_title(f"Past sales in {selected_area}, Ames")
-    ax.grid(alpha=0.25)
+    fig, ax = plt.subplots(figsize=(8, 4), facecolor="#ffffff")
+    ax.set_facecolor("#ffffff")
+    ax.plot(
+        area_data["Year"], area_data["MedianSalePrice"],
+        marker="o", color="#ff4f00", markerfacecolor="#ffffff",
+        markeredgecolor="#ff4f00", linewidth=2, markersize=5,
+    )
+    ax.set_xticks(sorted(area_data["Year"].dropna().astype(int).unique()))
+    ax.set_xlabel("Year sold", color="#6f6a60")
+    ax.set_ylabel("Median sale price (USD)", color="#6f6a60")
+    ax.set_title(f"Past sales in {selected_area}, Ames", color="#16150f", fontweight="normal")
+    ax.tick_params(colors="#6f6a60")
+    ax.grid(color="#16150f", alpha=0.08)
+    for spine in ax.spines.values():
+        spine.set_color("#16150f"); spine.set_alpha(0.15); spine.set_linewidth(1)
     st.pyplot(fig)
     st.caption("The dataset covers sales from 2006 to 2010. Some neighborhoods have few sales in a year, so the median can move a lot. This chart is historical context, not a forecast.")
 
@@ -1609,15 +2308,61 @@ with tab_results:
     results = pd.read_csv(ROOT / "reports" / "model_results.csv")
     st.dataframe(results, hide_index=True, width="stretch")
     st.caption("The test set was set aside before training. MAE and RMSE are in US dollars; lower is better. R2 is a fit score; closer to 1 is better. The very simple median model is included as a baseline.")
-    st.subheader("What the selected model paid attention to")
-    rf = model.named_steps["model"]
-    transformed = model.named_steps["prepare"]
-    cat_names = transformed.named_transformers_["neighborhood"].named_steps["one_hot"].get_feature_names_out(["Neighborhood"]).tolist()
-    feature_names = ["OverallQual", "GrLivArea", "GarageCars", "TotalBsmtSF", "FullBath", "YearBuilt", "LotArea"] + cat_names
-    importance = pd.Series(rf.feature_importances_, index=feature_names)
-    grouped = importance.groupby([name.split("_")[0] for name in importance.index]).sum().sort_values()
-    st.bar_chart(grouped)
-    st.caption("Feature importance describes how the random forest used the training features. It does not prove that a feature causes a higher price.")
+    comparison_models = load_ames_comparison_models(
+        info.get("comparison_models") or AMES_COMPARISON_FILES
+    )
+    forest_model = comparison_models.get("Random forest", model)
+    linear_model = comparison_models.get("Linear regression")
+
+    st.subheader("How each model reads the same features")
+    st.caption(
+        "Both models saw identical training rows. They disagree about what matters, and the two "
+        "charts are measured on different scales — compare the ordering, not the numbers."
+    )
+    importance_col, coefficient_col = st.columns(2)
+
+    with importance_col:
+        st.markdown("**Random forest · feature importance**")
+        try:
+            forest = forest_model.named_steps["model"]
+            names = ames_feature_names(forest_model)
+            importance = pd.Series(forest.feature_importances_, index=names)
+            grouped = importance.groupby([n.split("_")[0] for n in importance.index]).sum().sort_values()
+            st.bar_chart(grouped, color="#3d3a33")
+            st.caption(
+                "How often and how usefully the forest split on each feature. Always positive: it "
+                "shows how much a feature was used, never in which direction it pushed the price."
+            )
+        except (AttributeError, KeyError):
+            st.info("Feature importance is unavailable for the saved model.")
+
+    with coefficient_col:
+        st.markdown("**Linear regression · coefficients**")
+        if linear_model is None:
+            st.info(
+                "No saved linear regression model. Run `python train_model.py` to regenerate the "
+                "comparison artifacts."
+            )
+        else:
+            try:
+                linear = linear_model.named_steps["model"]
+                names = ames_feature_names(linear_model)
+                coefficients = pd.Series(linear.coef_, index=names)
+                numeric = coefficients.loc[AMES_NUMERIC_FEATURES].sort_values()
+                st.bar_chart(numeric, color="#ff4f00")
+                st.caption(
+                    "Dollars per standard deviation of each feature, holding the others fixed. "
+                    "These are signed, so a bar below zero means the model lowers its estimate as "
+                    "that feature rises. Neighbourhood columns are left out to keep the scales readable."
+                )
+            except (AttributeError, KeyError):
+                st.info("Coefficients are unavailable for the saved linear model.")
+
+    st.caption(
+        "Neither chart proves cause. The forest spreads its attention across features that often "
+        "move together, while the linear model must commit to one straight-line effect each, so a "
+        "feature can look important in one chart and weak in the other without either being wrong."
+    )
 
 with tab_search:
     st.subheader("Search the web")
